@@ -8,12 +8,12 @@ interface BrandMarkProps {
 
 export function BrandMark({ stacked = false, className }: BrandMarkProps) {
   return (
-    <div className={cn("flex items-center gap-2 text-gold", className)}>
-      <Sparkles size={20} strokeWidth={1.5} />
+    <div className={cn("flex items-center gap-2.5 text-gold", className)}>
+      <Sparkles size={19} strokeWidth={1.6} className="shrink-0" />
       <span
         className={cn(
-          "font-serif font-semibold tracking-[0.15em] uppercase",
-          stacked ? "text-lg leading-tight" : "text-xl",
+          "font-serif font-semibold tracking-[0.2em] uppercase gold-text-glow",
+          stacked ? "text-base leading-tight" : "text-lg",
         )}
       >
         {stacked ? (

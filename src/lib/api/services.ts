@@ -17,6 +17,7 @@ import type {
   KundaliResponse,
   MatchingInput,
   MatchingReportResponse,
+  OrchestratorReportRequest,
   OrchestratorReportResponse,
   OrchestratorReportType,
   SessionStartRequest,
@@ -40,12 +41,22 @@ export const chatApi = {
 };
 
 export const orchestratorReportsApi = {
-  generate: (reportType: OrchestratorReportType, options?: ClientCallOptions) =>
-    apiClient.post<OrchestratorReportResponse>(
+  generate: (
+    reportType: OrchestratorReportType,
+    payloadOrOptions?: OrchestratorReportRequest | ClientCallOptions,
+    maybeOptions?: ClientCallOptions,
+  ) => {
+    const isPayload =
+      payloadOrOptions !== undefined &&
+      ("kundali_id" in payloadOrOptions || maybeOptions !== undefined);
+    const payload = isPayload ? (payloadOrOptions as OrchestratorReportRequest) : {};
+    const options = isPayload ? maybeOptions : (payloadOrOptions as ClientCallOptions | undefined);
+    return apiClient.post<OrchestratorReportResponse>(
       endpoints.orchestratorReports.byType(reportType),
-      {},
+      payload,
       options,
-    ),
+    );
+  },
 };
 
 export const astroApi = {

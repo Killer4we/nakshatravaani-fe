@@ -163,6 +163,18 @@ export async function parseJsonObject(
   return raw as Record<string, unknown>;
 }
 
+export async function parseOptionalJsonObject(
+  request: Request,
+  maxBytes?: number,
+): Promise<Record<string, unknown>> {
+  const contentType = request.headers.get("content-type")?.trim().toLowerCase() ?? "";
+  const contentLength = request.headers.get("content-length")?.trim();
+  if (!contentType && (!contentLength || contentLength === "0")) {
+    return {};
+  }
+  return parseJsonObject(request, maxBytes);
+}
+
 export function requireNonEmptyString(
   obj: Record<string, unknown>,
   field: string,

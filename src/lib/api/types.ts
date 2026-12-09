@@ -65,11 +65,13 @@ export type AstroAnalysisKind = keyof typeof ASTRO_ANALYSIS_PATHS;
 export interface SessionStartRequest {
   session_id: string;
   matching_id?: string | null;
+  kundali_id?: string | null;
 }
 
 export interface SessionRecord {
   session_id: string;
   user_id: string;
+  kundali_id?: string | null;
   pinned_snapshot_id: string;
   snapshot_version: number;
   matching_id?: string | null;
@@ -111,6 +113,10 @@ export interface ChatMessageResponse {
 export interface ChatStreamEvent {
   event: string;
   data: string;
+}
+
+export interface OrchestratorReportRequest {
+  kundali_id?: string | null;
 }
 
 export interface OrchestratorReportResponse {

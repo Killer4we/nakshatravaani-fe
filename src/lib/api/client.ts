@@ -164,7 +164,23 @@ export function createApiClient(deps: ApiClientDeps = {}) {
 
   async function requestBlob(path: string, options: RequestOptions = {}): Promise<Blob> {
     const res = await executeFetch(path, options, "application/pdf, application/octet-stream");
-    return await res.blob();
+    const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+    if (
+      contentType.includes("application/json") ||
+      contentType.includes("text/html") ||
+      contentType.includes("text/plain")
+    ) {
+      throw new ApiError(
+        502,
+        "Expected a PDF document but received an unexpected response format.",
+        "INVALID_PDF_CONTENT_TYPE",
+      );
+    }
+    const blob = await res.blob();
+    if (blob.size === 0) {
+      throw new ApiError(502, "Generated PDF document was empty.", "EMPTY_PDF_RESPONSE");
+    }
+    return blob;
   }
 
   async function* streamSse(

@@ -1,42 +1,102 @@
 @import "tailwindcss";
 
 :root {
-  --background: #09090b;
-  --surface: #151318;
-  --surface-elevated: #1b1920;
-  --border-subtle: rgba(245, 240, 230, 0.08);
-  --foreground: #f4efe4;
-  --muted: #94908a;
-  --gold: #c9a66b;
-  --gold-soft: #d8bd8c;
-  --periwinkle: #c7cbe8;
-  --periwinkle-foreground: #1b1d2e;
+  /* Akasha Noir ("The Celestial Observer") Canonical Tokens */
+  --background: #131315;
+  --surface-lowest: #0e0e10;
+  --surface: #1c1b1d;
+  --surface-container: #201f21;
+  --surface-elevated: #2a2a2c;
+  --surface-highest: #353437;
+  --surface-bright: #39393b;
+
+  --primary-container: #0c1829;
+  --periwinkle: #bcc7de;
+  --periwinkle-bright: #d8e3fb;
+  --periwinkle-foreground: #111c2d;
+
+  --gold: #e1c296;
+  --gold-soft: #ffddb0;
+  --on-gold: #281800;
+  --gold-container: #231500;
+
+  --foreground: #e5e1e4;
+  --foreground-variant: #c6c6cd;
+  --muted: #909097;
+
+  --border-subtle: rgba(69, 70, 77, 0.18);
+  --border-starlight: rgba(188, 199, 222, 0.12);
+
+  --error: #ffb4ab;
+  --error-container: #93000a;
+  --on-error-container: #ffdad6;
 }
 
 @theme inline {
   --color-background: var(--background);
+  --color-surface-lowest: var(--surface-lowest);
   --color-surface: var(--surface);
+  --color-surface-container: var(--surface-container);
   --color-surface-elevated: var(--surface-elevated);
-  --color-border-subtle: var(--border-subtle);
-  --color-foreground: var(--foreground);
-  --color-muted: var(--muted);
+  --color-surface-highest: var(--surface-highest);
+  --color-surface-bright: var(--surface-bright);
+  --color-primary-container: var(--primary-container);
+  --color-periwinkle: var(--periwinkle);
+  --color-periwinkle-bright: var(--periwinkle-bright);
+  --color-periwinkle-foreground: var(--periwinkle-foreground);
   --color-gold: var(--gold);
   --color-gold-soft: var(--gold-soft);
-  --color-periwinkle: var(--periwinkle);
-  --color-periwinkle-foreground: var(--periwinkle-foreground);
-  --font-serif: var(--font-playfair);
-  --font-sans: var(--font-inter);
+  --color-on-gold: var(--on-gold);
+  --color-gold-container: var(--gold-container);
+  --color-foreground: var(--foreground);
+  --color-foreground-variant: var(--foreground-variant);
+  --color-muted: var(--muted);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-starlight: var(--border-starlight);
+  --color-error: var(--error);
+  --color-error-container: var(--error-container);
+  --color-on-error-container: var(--on-error-container);
+  --font-serif: var(--font-noto-serif);
+  --font-sans: var(--font-manrope);
 }
 
-html,
-body {
-  overflow-x: hidden;
+html {
+  overflow-x: clip;
 }
 
 body {
-  background: var(--background);
+  background-color: var(--background);
+  background-image:
+    radial-gradient(circle at 18% 8%, rgba(12, 24, 41, 0.72) 0%, transparent 45%),
+    radial-gradient(circle at 82% 24%, rgba(225, 194, 150, 0.08) 0%, transparent 42%),
+    radial-gradient(circle at 50% 90%, rgba(188, 199, 222, 0.06) 0%, transparent 50%);
+  background-attachment: fixed;
   color: var(--foreground);
   font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+.glass-card {
+  background: rgba(28, 27, 29, 0.76);
+  backdrop-filter: blur(20px);
+  border: 1px solid rgba(69, 70, 77, 0.18);
+}
+
+.glass-card-hero {
+  background: radial-gradient(circle at 18% 15%, rgba(12, 24, 41, 0.92) 0%, rgba(28, 27, 29, 0.88) 70%);
+  backdrop-filter: blur(22px);
+  border: 1px solid rgba(225, 194, 150, 0.16);
+}
+
+.glow-gold {
+  box-shadow: 0 0 30px rgba(225, 194, 150, 0.28);
+}
+
+.glow-starlight {
+  box-shadow: 0 0 40px rgba(188, 199, 222, 0.08);
+}
+
+.gold-text-glow {
+  text-shadow: 0 0 12px rgba(225, 194, 150, 0.35);
 }
 
 .scrollbar-none {

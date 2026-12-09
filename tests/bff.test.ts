@@ -279,14 +279,15 @@ test("Orchestrator BFF client propagates identity securely, streams SSE unbuffer
     const alice = { uid: "uid-alice", email: "alice@test.local", idToken: "tok-alice" };
     const bob = { uid: "uid-bob", email: "bob@test.local", idToken: "tok-bob" };
 
-    // 1. Spoofed user_id in request body is overridden by verified identity.uid
+    // 1. Spoofed user_id in request body is overridden by verified identity.uid, while kundali_id forwards cleanly
     const startRes = await startChatSession(
       alice,
-      { session_id: "sess-alice-only", user_id: "uid-victim" },
+      { session_id: "sess-alice-only", user_id: "uid-victim", kundali_id: "kid-stage24-1" },
       { baseUrl: mockOrchestrator.url, correlationId: "cid-1" },
     );
     assert.equal(startRes.session.user_id, "uid-alice");
     assert.equal(seenBodies[0].user_id, "uid-alice");
+    assert.equal(seenBodies[0].kundali_id, "kid-stage24-1");
     assert.equal(seenHeaders[0].authorization, "Bearer tok-alice");
     assert.equal(seenHeaders[0]["x-internal-token"], undefined);
     assert.equal(seenHeaders[0].cookie, undefined);
@@ -320,13 +321,19 @@ test("Orchestrator BFF client propagates identity securely, streams SSE unbuffer
       // drain
     }
 
-    // 4. Orchestrator report allowlist + verified UID enforcement
-    const repRes = await generateOrchestratorReport(alice, "career", {
-      baseUrl: mockOrchestrator.url,
-      correlationId: "cid-rep",
-    });
+    // 4. Orchestrator report allowlist + verified UID enforcement + optional kundali_id
+    const repRes = await generateOrchestratorReport(
+      alice,
+      "career",
+      {
+        baseUrl: mockOrchestrator.url,
+        correlationId: "cid-rep",
+      },
+      { user_id: "spoof-victim", kundali_id: "kid-stage24-2" },
+    );
     assert.equal(repRes.report_type, "career");
     assert.equal(seenBodies.at(-1)?.user_id, "uid-alice");
+    assert.equal(seenBodies.at(-1)?.kundali_id, "kid-stage24-2");
 
     await assert.rejects(
       generateOrchestratorReport(alice, "invalid-type", {
@@ -1026,4 +1033,201 @@ test("Firebase Admin credential loader resolution order, conflict checks, valida
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+
+test("startChatSession validates matching_id format, forwards valid matching_id, and preserves upstream 403", async () => {
+  const identity = {
+    uid: "uid-owner-a",
+    idToken: "id-token-a",
+    decodedToken: makeDecodedToken("uid-owner-a"),
+  };
+
+  // Invalid matching_id rejected locally before calling upstream
+  await assert.rejects(
+    startChatSession(
+      identity,
+      { session_id: "sess_1", matching_id: "../bad/path?hack=1" },
+      { correlationId: "cid-1", baseUrl: "http://127.0.0.1:1" },
+    ),
+    (err: unknown) => err instanceof BffValidationError && err.status === 400,
+  );
+
+  // Valid matching_id forwarded with verified user_id; unauthorized 403 preserved cleanly
+  const receivedBodies: Array<Record<string, unknown>> = [];
+  const mockOrch = await startMockServer((req, res, bodyText) => {
+    const parsed = JSON.parse(bodyText) as Record<string, unknown>;
+    receivedBodies.push(parsed);
+    if (parsed.matching_id === "match_forbidden_99") {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ detail: "Forbidden: matching record access denied." }));
+      return;
+    }
+    res.writeHead(201, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({
+        status: "ok",
+        session: {
+          session_id: parsed.session_id,
+          user_id: parsed.user_id,
+          matching_id: parsed.matching_id,
+          pinned_snapshot_id: "snap_1",
+          snapshot_version: 1,
+        },
+      }),
+    );
+  });
+
+  try {
+    const okRes = await startChatSession(
+      identity,
+      { session_id: "sess_match_ok", matching_id: "match_123_abc", kundali_id: "k_1" },
+      { correlationId: "cid-2", baseUrl: mockOrch.url },
+    );
+    assert.equal(okRes.session.matching_id, "match_123_abc");
+    assert.equal(receivedBodies[0]?.user_id, "uid-owner-a");
+
+    await assert.rejects(
+      startChatSession(
+        identity,
+        { session_id: "sess_match_denied", matching_id: "match_forbidden_99" },
+        { correlationId: "cid-3", baseUrl: mockOrch.url },
+      ),
+      (err: unknown) => err instanceof UpstreamServiceError && err.status === 403,
+    );
+  } finally {
+    await mockOrch.close();
+  }
+});
+
+test("sendChatMessage validates event_location schema, strips unexpected fields, and omits when absent", async () => {
+  const identity = {
+    uid: "uid-owner-a",
+    idToken: "id-token-a",
+    decodedToken: makeDecodedToken("uid-owner-a"),
+  };
+
+  // Out-of-bounds latitude rejected with 400
+  await assert.rejects(
+    sendChatMessage(
+      identity,
+      {
+        session_id: "sess_loc_1",
+        message: "How is my week?",
+        event_location: { place: "Invalid", latitude: 120, longitude: 72.8, timezone: "Asia/Kolkata" },
+      },
+      { correlationId: "cid-loc-1", baseUrl: "http://127.0.0.1:1" },
+    ),
+    (err: unknown) => err instanceof BffValidationError && err.status === 400,
+  );
+
+  // Missing timezone rejected with 400
+  await assert.rejects(
+    sendChatMessage(
+      identity,
+      {
+        session_id: "sess_loc_2",
+        message: "How is my week?",
+        event_location: { place: "Mumbai", latitude: 19.076, longitude: 72.8777 },
+      },
+      { correlationId: "cid-loc-2", baseUrl: "http://127.0.0.1:1" },
+    ),
+    (err: unknown) => err instanceof BffValidationError && err.status === 400,
+  );
+
+  const capturedPayloads: Array<Record<string, unknown>> = [];
+  const mockOrch = await startMockServer((_req, res, bodyText) => {
+    capturedPayloads.push(JSON.parse(bodyText) as Record<string, unknown>);
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({
+        status: "ok",
+        response: "Guidance response",
+        session_state: "active",
+        correlation_id: "cid-ok",
+      }),
+    );
+  });
+
+  try {
+    // 1. Valid event_location strips spoofed keys such as user_id/owner_uid
+    await sendChatMessage(
+      identity,
+      {
+        session_id: "sess_loc_ok",
+        message: "What is Muhurta today?",
+        event_location: {
+          place: "Mumbai, India",
+          latitude: 19.076,
+          longitude: 72.8777,
+          timezone: "Asia/Kolkata",
+          elevation_m: 0,
+          user_id: "spoofed-user",
+          owner_uid: "spoofed-owner",
+        },
+      },
+      { correlationId: "cid-loc-3", baseUrl: mockOrch.url },
+    );
+
+    // 2. Ordinary message without event_location omits event_location entirely
+    await sendChatMessage(
+      identity,
+      { session_id: "sess_plain", message: "Tell me about my Lagna" },
+      { correlationId: "cid-loc-4", baseUrl: mockOrch.url },
+    );
+
+    assert.equal(capturedPayloads.length, 2);
+    const withLoc = capturedPayloads[0].event_location as Record<string, unknown>;
+    assert.equal(withLoc.place, "Mumbai, India");
+    assert.equal(withLoc.timezone, "Asia/Kolkata");
+    assert.equal("user_id" in withLoc, false);
+    assert.equal("owner_uid" in withLoc, false);
+    assert.equal("event_location" in capturedPayloads[1], false);
+  } finally {
+    await mockOrch.close();
+  }
+});
+
+
+test("browser apiClient.postBlob rejects JSON error/unexpected content-type and empty blobs, accepting valid PDF bytes", async () => {
+  const client = createApiClient({
+    getIdToken: async () => "valid-token",
+    fetchImpl: async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/astro/json-mislabel")) {
+        return new Response(JSON.stringify({ error: "not pdf" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/astro/empty-pdf")) {
+        return new Response(new Uint8Array(0), {
+          status: 200,
+          headers: { "Content-Type": "application/pdf" },
+        });
+      }
+      return new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x33]), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/pdf",
+          "Content-Disposition": 'attachment; filename="kundali_test.pdf"',
+        },
+      });
+    },
+  });
+
+  await assert.rejects(
+    client.postBlob("/api/astro/json-mislabel", { kundali_id: "k1" }),
+    (err: unknown) => err instanceof ApiError && err.code === "INVALID_PDF_CONTENT_TYPE",
+  );
+
+  await assert.rejects(
+    client.postBlob("/api/astro/empty-pdf", { kundali_id: "k1" }),
+    (err: unknown) => err instanceof ApiError && err.code === "EMPTY_PDF_RESPONSE",
+  );
+
+  const validBlob = await client.postBlob("/api/astro/full-report-pdf", { kundali_id: "k1" });
+  assert.equal(validBlob.size, 8);
+  const textPrefix = await validBlob.text();
+  assert.equal(textPrefix.startsWith("%PDF-"), true);
 });

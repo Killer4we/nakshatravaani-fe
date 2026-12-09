@@ -17,7 +17,7 @@ export function AppShell({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   return (
-    <div className="lg:flex">
+    <div className="min-h-screen w-full">
       <Sidebar
         className="hidden lg:flex"
         collapsed={sidebarCollapsed}
@@ -26,7 +26,7 @@ export function AppShell({
 
       <div
         className={cn(
-          "min-h-screen transition-[padding-left] duration-300 ease-in-out lg:flex-1",
+          "min-h-screen w-full min-w-0 transition-[padding-left] duration-300 ease-in-out",
           sidebarCollapsed ? "lg:pl-20" : "lg:pl-64",
         )}
       >
