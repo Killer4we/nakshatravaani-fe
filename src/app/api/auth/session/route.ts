@@ -1,7 +1,18 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { FirebaseAdminNotConfiguredError, getAdminAuth } from "@/lib/firebase/admin";
 import { SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS } from "@/lib/auth/constants";
+import {
+  FirebaseAdminConfigError,
+  FirebaseAdminNotConfiguredError,
+  getAdminAuth,
+} from "@/lib/firebase/admin";
+import {
+  assertSameOriginRequest,
+  getCorrelationId,
+  parseJsonObject,
+  requireNonEmptyString,
+  toBffErrorResponse,
+} from "@/lib/server/route-helpers";
 
 /**
  * Exchanges a short-lived Firebase ID token (from the client SDK, right
@@ -11,16 +22,15 @@ import { SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS } from "@/lib/auth/constan
  * `getCurrentUser()` without shipping the Admin SDK to the browser.
  */
 export async function POST(request: Request) {
-  let idToken: string | undefined;
+  const correlationId = getCorrelationId(request);
+  let idToken: string;
 
   try {
-    ({ idToken } = (await request.json()) as { idToken?: string });
-  } catch {
-    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
-  }
-
-  if (!idToken) {
-    return NextResponse.json({ error: "Missing idToken" }, { status: 400 });
+    assertSameOriginRequest(request);
+    const body = await parseJsonObject(request);
+    idToken = requireNonEmptyString(body, "idToken", 8_192);
+  } catch (error) {
+    return toBffErrorResponse(error, "/api/auth/session", correlationId);
   }
 
   try {
@@ -42,17 +52,57 @@ export async function POST(request: Request) {
       path: "/",
     });
 
-    return NextResponse.json({ status: "ok" });
+    return NextResponse.json(
+      { status: "ok" },
+      {
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Correlation-Id": correlationId,
+        },
+      },
+    );
   } catch (error) {
-    if (error instanceof FirebaseAdminNotConfiguredError) {
-      return NextResponse.json({ error: error.message }, { status: 503 });
+    if (error instanceof FirebaseAdminNotConfiguredError || error instanceof FirebaseAdminConfigError) {
+      return NextResponse.json(
+        { error: error.message },
+        {
+          status: 503,
+          headers: {
+            "Cache-Control": "no-store",
+            "X-Correlation-Id": correlationId,
+          },
+        },
+      );
     }
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return NextResponse.json(
+      { error: "Unauthorized" },
+      {
+        status: 401,
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Correlation-Id": correlationId,
+        },
+      },
+    );
   }
 }
 
-export async function DELETE() {
-  const cookieStore = await cookies();
-  cookieStore.delete(SESSION_COOKIE_NAME);
-  return NextResponse.json({ status: "ok" });
+export async function DELETE(request: Request) {
+  const correlationId = getCorrelationId(request);
+  try {
+    assertSameOriginRequest(request);
+    const cookieStore = await cookies();
+    cookieStore.delete(SESSION_COOKIE_NAME);
+    return NextResponse.json(
+      { status: "ok" },
+      {
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Correlation-Id": correlationId,
+        },
+      },
+    );
+  } catch (error) {
+    return toBffErrorResponse(error, "/api/auth/session", correlationId);
+  }
 }
