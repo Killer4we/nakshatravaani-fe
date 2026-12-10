@@ -898,6 +898,12 @@ test("server env validation requires explicit backend URLs in production", () =>
     process.env.ORCHESTRATOR_API_URL = "ftp://invalid";
     assert.throws(() => getOrchestratorBaseUrl(), /Unsupported protocol/);
 
+    process.env.ORCHESTRATOR_API_URL = "http://localhost:8001";
+    assert.throws(() => getOrchestratorBaseUrl(), /Localhost URL not permitted/);
+
+    process.env.ASTRO_ENGINE_API_URL = "http://127.0.0.1:8002";
+    assert.throws(() => getAstroEngineBaseUrl(), /Localhost URL not permitted/);
+
     process.env.ORCHESTRATOR_API_URL = "https://orch.example.com/";
     process.env.ASTRO_ENGINE_API_URL = "https://astro.example.com/";
     assert.equal(getOrchestratorBaseUrl(), "https://orch.example.com");

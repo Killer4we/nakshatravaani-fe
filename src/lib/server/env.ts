@@ -21,6 +21,13 @@ function resolveServerUrl(envName: string, devDefault: string): string {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(`Unsupported protocol in server environment variable: ${envName}`);
   }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    process.env.NODE_ENV === "production" &&
+    (host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0" || host === "::1" || host === "[::1]")
+  ) {
+    throw new Error(`Localhost URL not permitted in production for server environment variable: ${envName}`);
+  }
   return value.replace(/\/+$/, "");
 }
 
