@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { authenticateBffRequest } from "@/lib/server/bff-auth";
 import { generateOrchestratorReport } from "@/lib/server/orchestrator-client";
 import {
@@ -6,6 +6,8 @@ import {
   parseOptionalJsonObject,
   toBffErrorResponse,
 } from "@/lib/server/route-helpers";
+
+export const maxDuration = 60;
 
 export async function POST(
   request: Request,

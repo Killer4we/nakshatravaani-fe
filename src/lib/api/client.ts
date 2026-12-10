@@ -241,12 +241,16 @@ export function createApiClient(deps: ApiClientDeps = {}) {
       requestJson<T>(path, { ...options, method: "POST", body }),
     put: <T>(path: string, body?: unknown, options?: RequestOptions) =>
       requestJson<T>(path, { ...options, method: "PUT", body }),
+    patch: <T>(path: string, body?: unknown, options?: RequestOptions) =>
+      requestJson<T>(path, { ...options, method: "PATCH", body }),
     delete: <T>(path: string, options?: RequestOptions) =>
       requestJson<T>(path, { ...options, method: "DELETE" }),
     postText: (path: string, body?: unknown, options?: RequestOptions) =>
       requestText(path, { ...options, method: "POST", body }),
     postBlob: (path: string, body?: unknown, options?: RequestOptions) =>
       requestBlob(path, { ...options, method: "POST", body }),
+    getBlob: (path: string, options?: RequestOptions) =>
+      requestBlob(path, { ...options, method: "GET" }),
     streamSse,
   };
 }

@@ -9,6 +9,9 @@ import {
   type DivisionalChartCode,
   type DivisionalChartResponse,
   type DomainReportResponse,
+  type KundaliDeleteResponse,
+  type KundaliHistoryResponse,
+  type KundaliListResponse,
   type KundaliResponse,
   type MatchingReportResponse,
 } from "@/lib/api/types";
@@ -270,5 +273,267 @@ export async function generateFullReportPdf(
     clientSignal: ctx.signal,
     fetchImpl: ctx.fetchImpl,
     fallbackContentType: "application/pdf",
+  });
+}
+
+const KUNDALI_ID_RE = /^[A-Za-z0-9_\-]{1,128}$/;
+
+function assertValidKundaliIdParam(kundaliId: string): string {
+  const clean = typeof kundaliId === "string" ? kundaliId.trim() : "";
+  if (!clean || !KUNDALI_ID_RE.test(clean)) {
+    throw new BffValidationError(400, "VALIDATION_ERROR", "Invalid kundali_id parameter.");
+  }
+  return clean;
+}
+
+function rejectClientOwnerSpoofing(rawBody: Record<string, unknown>): void {
+  if ("owner_uid" in rawBody || "user_id" in rawBody) {
+    throw new BffValidationError(
+      400,
+      "VALIDATION_ERROR",
+      "Client-supplied owner_uid or user_id is not permitted.",
+    );
+  }
+}
+
+export async function listKundalis(
+  identity: VerifiedBffIdentity,
+  query: { limit?: string; offset?: string },
+  ctx: ServerCallContext,
+): Promise<KundaliListResponse> {
+  const params = new URLSearchParams();
+  if (query.limit !== undefined) {
+    const parsed = Number.parseInt(query.limit, 10);
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 50) {
+      throw new BffValidationError(400, "VALIDATION_ERROR", "Query 'limit' must be between 1 and 50.");
+    }
+    params.set("limit", String(parsed));
+  }
+  if (query.offset !== undefined) {
+    const parsed = Number.parseInt(query.offset, 10);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      throw new BffValidationError(400, "VALIDATION_ERROR", "Query 'offset' must be >= 0.");
+    }
+    params.set("offset", String(parsed));
+  }
+  const qs = params.toString();
+  return callUpstreamJson<KundaliListResponse>({
+    service: "astro_engine",
+    baseUrl: ctx.baseUrl ?? getAstroEngineBaseUrl(),
+    path: `/api/kundalis${qs ? `?${qs}` : ""}`,
+    method: "GET",
+    idToken: identity.idToken,
+    timeoutMs: ctx.timeoutMs ?? getUpstreamTimeoutMs(),
+    correlationId: ctx.correlationId,
+    clientSignal: ctx.signal,
+    fetchImpl: ctx.fetchImpl,
+  });
+}
+
+export async function getKundaliById(
+  identity: VerifiedBffIdentity,
+  kundaliId: string,
+  ctx: ServerCallContext,
+): Promise<KundaliResponse> {
+  const cleanId = assertValidKundaliIdParam(kundaliId);
+  return callUpstreamJson<KundaliResponse>({
+    service: "astro_engine",
+    baseUrl: ctx.baseUrl ?? getAstroEngineBaseUrl(),
+    path: `/api/kundalis/${encodeURIComponent(cleanId)}`,
+    method: "GET",
+    idToken: identity.idToken,
+    timeoutMs: ctx.timeoutMs ?? getUpstreamTimeoutMs(),
+    correlationId: ctx.correlationId,
+    clientSignal: ctx.signal,
+    fetchImpl: ctx.fetchImpl,
+  });
+}
+
+export async function updateKundali(
+  identity: VerifiedBffIdentity,
+  kundaliId: string,
+  rawBody: Record<string, unknown>,
+  ctx: ServerCallContext,
+): Promise<KundaliResponse> {
+  const cleanId = assertValidKundaliIdParam(kundaliId);
+  rejectClientOwnerSpoofing(rawBody);
+
+  const payload: Record<string, unknown> = {};
+  const name = optionalString(rawBody, "name", 100);
+  const dob = optionalString(rawBody, "dob", 10);
+  const time = optionalString(rawBody, "time", 5);
+  const place = optionalString(rawBody, "place", 200);
+  const timezone = optionalString(rawBody, "timezone", 100);
+  const gender = parseOptionalGender(rawBody);
+
+  if (name) payload.name = name;
+  if (dob !== undefined) {
+    if (!DATE_RE.test(dob)) {
+      throw new BffValidationError(400, "VALIDATION_ERROR", "Field 'dob' must be YYYY-MM-DD.");
+    }
+    payload.dob = dob;
+  }
+  if (time !== undefined) {
+    if (!TIME_RE.test(time)) {
+      throw new BffValidationError(400, "VALIDATION_ERROR", "Field 'time' must be HH:MM (24h).");
+    }
+    payload.time = time;
+  }
+  if (place !== undefined) {
+    if (place.length < 2) {
+      throw new BffValidationError(400, "VALIDATION_ERROR", "Field 'place' must be at least 2 characters.");
+    }
+    payload.place = place;
+  }
+  if (timezone !== undefined) payload.timezone = timezone;
+  if (gender !== undefined) payload.gender = gender;
+  if ("is_primary" in rawBody && rawBody.is_primary !== undefined) {
+    if (typeof rawBody.is_primary !== "boolean") {
+      throw new BffValidationError(400, "VALIDATION_ERROR", "Field 'is_primary' must be a boolean.");
+    }
+    payload.is_primary = rawBody.is_primary;
+  }
+
+  if (Object.keys(payload).length === 0) {
+    throw new BffValidationError(400, "VALIDATION_ERROR", "At least one updatable field is required.");
+  }
+
+  return callUpstreamJson<KundaliResponse>({
+    service: "astro_engine",
+    baseUrl: ctx.baseUrl ?? getAstroEngineBaseUrl(),
+    path: `/api/kundalis/${encodeURIComponent(cleanId)}`,
+    method: "PATCH",
+    idToken: identity.idToken,
+    body: payload,
+    timeoutMs: ctx.timeoutMs ?? getUpstreamTimeoutMs(),
+    correlationId: ctx.correlationId,
+    clientSignal: ctx.signal,
+    fetchImpl: ctx.fetchImpl,
+  });
+}
+
+export async function deleteKundali(
+  identity: VerifiedBffIdentity,
+  kundaliId: string,
+  ctx: ServerCallContext,
+): Promise<KundaliDeleteResponse> {
+  const cleanId = assertValidKundaliIdParam(kundaliId);
+  return callUpstreamJson<KundaliDeleteResponse>({
+    service: "astro_engine",
+    baseUrl: ctx.baseUrl ?? getAstroEngineBaseUrl(),
+    path: `/api/kundalis/${encodeURIComponent(cleanId)}`,
+    method: "DELETE",
+    idToken: identity.idToken,
+    timeoutMs: ctx.timeoutMs ?? getUpstreamTimeoutMs(),
+    correlationId: ctx.correlationId,
+    clientSignal: ctx.signal,
+    fetchImpl: ctx.fetchImpl,
+  });
+}
+
+export async function getKundaliHistory(
+  identity: VerifiedBffIdentity,
+  kundaliId: string,
+  ctx: ServerCallContext,
+): Promise<KundaliHistoryResponse> {
+  const cleanId = assertValidKundaliIdParam(kundaliId);
+  return callUpstreamJson<KundaliHistoryResponse>({
+    service: "astro_engine",
+    baseUrl: ctx.baseUrl ?? getAstroEngineBaseUrl(),
+    path: `/api/kundalis/${encodeURIComponent(cleanId)}/history`,
+    method: "GET",
+    idToken: identity.idToken,
+    timeoutMs: ctx.timeoutMs ?? getUpstreamTimeoutMs(),
+    correlationId: ctx.correlationId,
+    clientSignal: ctx.signal,
+    fetchImpl: ctx.fetchImpl,
+  });
+}
+
+const DOMAIN_REPORT_COLLECTION_KEYS: Record<AstroDomainReportType, string> = {
+  loyalty: "loyalty",
+  marriage: "marriage",
+  career: "career",
+  health: "health",
+  wealth: "wealth",
+  children: "children",
+  education: "education",
+  spirituality: "spirituality",
+  "life-overview": "life_overview",
+};
+
+export async function getSavedDomainReport(
+  identity: VerifiedBffIdentity,
+  reportType: string,
+  recordId: string,
+  ctx: ServerCallContext,
+): Promise<DomainReportResponse> {
+  const rawNormalized = reportType.trim().toLowerCase();
+  const mappedKey =
+    rawNormalized === "life_overview"
+      ? "life_overview"
+      : DOMAIN_REPORT_COLLECTION_KEYS[rawNormalized as AstroDomainReportType];
+  if (!mappedKey) {
+    throw new BffValidationError(404, "REPORT_TYPE_NOT_FOUND", "Unsupported domain report.");
+  }
+  const cleanRecordId = assertValidKundaliIdParam(recordId);
+  return callUpstreamJson<DomainReportResponse>({
+    service: "astro_engine",
+    baseUrl: ctx.baseUrl ?? getAstroEngineBaseUrl(),
+    path: `/api/reports/${encodeURIComponent(mappedKey)}/${encodeURIComponent(cleanRecordId)}`,
+    method: "GET",
+    idToken: identity.idToken,
+    timeoutMs: ctx.timeoutMs ?? getUpstreamTimeoutMs(),
+    correlationId: ctx.correlationId,
+    clientSignal: ctx.signal,
+    fetchImpl: ctx.fetchImpl,
+  });
+}
+
+export async function getSavedDomainReportPdf(
+  identity: VerifiedBffIdentity,
+  reportType: string,
+  recordId: string,
+  ctx: ServerCallContext,
+): Promise<Response> {
+  const rawNormalized = reportType.trim().toLowerCase();
+  const mappedKey =
+    rawNormalized === "life_overview"
+      ? "life_overview"
+      : DOMAIN_REPORT_COLLECTION_KEYS[rawNormalized as AstroDomainReportType];
+  if (!mappedKey) {
+    throw new BffValidationError(404, "REPORT_TYPE_NOT_FOUND", "Unsupported domain report.");
+  }
+  const cleanRecordId = assertValidKundaliIdParam(recordId);
+  return proxyUpstreamBinary({
+    service: "astro_engine",
+    baseUrl: ctx.baseUrl ?? getAstroEngineBaseUrl(),
+    path: `/api/reports/${encodeURIComponent(mappedKey)}/${encodeURIComponent(cleanRecordId)}/pdf`,
+    method: "GET",
+    idToken: identity.idToken,
+    timeoutMs: ctx.timeoutMs ?? getUpstreamTimeoutMs(),
+    correlationId: ctx.correlationId,
+    clientSignal: ctx.signal,
+    fetchImpl: ctx.fetchImpl,
+    fallbackContentType: "application/pdf",
+  });
+}
+
+export async function getSavedMatchingReport(
+  identity: VerifiedBffIdentity,
+  matchingId: string,
+  ctx: ServerCallContext,
+): Promise<MatchingReportResponse> {
+  const cleanMatchingId = assertValidKundaliIdParam(matchingId);
+  return callUpstreamJson<MatchingReportResponse>({
+    service: "astro_engine",
+    baseUrl: ctx.baseUrl ?? getAstroEngineBaseUrl(),
+    path: `/api/matchings/${encodeURIComponent(cleanMatchingId)}`,
+    method: "GET",
+    idToken: identity.idToken,
+    timeoutMs: ctx.timeoutMs ?? getUpstreamTimeoutMs(),
+    correlationId: ctx.correlationId,
+    clientSignal: ctx.signal,
+    fetchImpl: ctx.fetchImpl,
   });
 }

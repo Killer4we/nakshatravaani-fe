@@ -1,4 +1,4 @@
-import { cookies } from "next/headers";
+﻿import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS } from "@/lib/auth/constants";
 import {
@@ -14,10 +14,12 @@ import {
   toBffErrorResponse,
 } from "@/lib/server/route-helpers";
 
+export const maxDuration = 15;
+
 /**
  * Exchanges a short-lived Firebase ID token (from the client SDK, right
  * after sign-in) for a long-lived, httpOnly session cookie. This is
- * Firebase's documented session-cookie pattern for SSR apps — it keeps the
+ * Firebase's documented session-cookie pattern for SSR apps â€” it keeps the
  * token out of localStorage/JS reach and lets Server Components read
  * `getCurrentUser()` without shipping the Admin SDK to the browser.
  */

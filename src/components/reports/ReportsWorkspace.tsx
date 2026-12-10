@@ -11,6 +11,7 @@ import {
   GraduationCap,
   Heart,
   HeartHandshake,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Users,
@@ -20,11 +21,13 @@ import { useKundali } from "@/contexts/KundaliContext";
 import { CareerReportView } from "@/features/reports/components/CareerReportView";
 import { DomainReportView } from "@/features/reports/components/DomainReportView";
 import { MarriageReportView } from "@/features/reports/components/MarriageReportView";
+import { ReportNarrativePanel } from "@/features/reports/components/ReportNarrativePanel";
 import { ApiError } from "@/lib/api/client";
 import { astroApi, orchestratorReportsApi } from "@/lib/api/services";
-import type {
-  AstroDomainReportType,
-  OrchestratorReportType,
+import {
+  NARRATIVE_ENABLED_DOMAIN_TYPES,
+  type AstroDomainReportType,
+  type OrchestratorReportType,
 } from "@/lib/api/types";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { GlassCard } from "@/components/ui/Card";
@@ -128,9 +131,14 @@ export function ReportsWorkspace() {
   const [aiMarkdown, setAiMarkdown] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [pdfLoading, setPdfLoading] = useState(false);
+  const [domainPdfLoading, setDomainPdfLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function openDomainReport(type: AstroDomainReportType, title: string) {
+  async function openDomainReport(
+    type: AstroDomainReportType,
+    title: string,
+    options?: { forceRecompute?: boolean },
+  ) {
     if (!activeKundali) {
       setError("Create or select an active Kundali first before generating a report.");
       return;
@@ -140,7 +148,22 @@ export function ReportsWorkspace() {
     setError(null);
     setAiMarkdown(null);
     try {
-      const res = await astroApi.generateDomainReport(type, { kundali_id: activeKundali.id });
+      let res: Record<string, unknown> | null = null;
+      if (!options?.forceRecompute) {
+        try {
+          const hist = await astroApi.getKundaliHistory(activeKundali.id);
+          const backendType = type === "life-overview" ? "life_overview" : type;
+          const existing = hist.reports.find((r) => r.report_type === backendType && r.record_id);
+          if (existing?.record_id) {
+            res = await astroApi.getSavedDomainReport(type, existing.record_id);
+          }
+        } catch {
+          res = null;
+        }
+      }
+      if (!res) {
+        res = await astroApi.generateDomainReport(type, { kundali_id: activeKundali.id });
+      }
       setReportPayload(res);
     } catch (err) {
       setReportPayload(null);
@@ -197,6 +220,39 @@ export function ReportsWorkspace() {
       setError(err instanceof ApiError ? err.message : "Failed to generate PDF blueprint.");
     } finally {
       setPdfLoading(false);
+    }
+  }
+
+  function extractSavedRecordId(payload: Record<string, unknown> | null): string | null {
+    if (!payload) return null;
+    if (typeof payload.record_id === "string" && payload.record_id.trim()) {
+      return payload.record_id.trim();
+    }
+    const meta = payload.meta;
+    if (meta && typeof meta === "object" && !Array.isArray(meta)) {
+      const id = (meta as Record<string, unknown>)._id;
+      if (typeof id === "string" && id.trim()) return id.trim();
+    }
+    return null;
+  }
+
+  async function handleDownloadSavedReportPdf(type: AstroDomainReportType, recordId: string) {
+    setDomainPdfLoading(true);
+    setError(null);
+    try {
+      const blob = await astroApi.getSavedDomainReportPdf(type, recordId);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `${type}_${recordId}.pdf`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to download saved report PDF.");
+    } finally {
+      setDomainPdfLoading(false);
     }
   }
 
@@ -303,9 +359,39 @@ export function ReportsWorkspace() {
                     {selectedKind.title}
                   </h3>
                 </div>
-                <Button variant="ghost" size="sm" onClick={() => setSelectedKind(null)}>
-                  Close Viewer
-                </Button>
+                <div className="flex items-center gap-2">
+                  {selectedKind.source === "domain" ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      loading={loading}
+                      onClick={() =>
+                        void openDomainReport(selectedKind.type, selectedKind.title, {
+                          forceRecompute: true,
+                        })
+                      }
+                    >
+                      <RefreshCw size={13} /> Refresh Report
+                    </Button>
+                  ) : null}
+                  {selectedKind.source === "domain" &&
+                  extractSavedRecordId(reportPayload) ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      loading={domainPdfLoading}
+                      onClick={() => {
+                        const rid = extractSavedRecordId(reportPayload);
+                        if (rid) void handleDownloadSavedReportPdf(selectedKind.type, rid);
+                      }}
+                    >
+                      <Download size={14} /> Report PDF
+                    </Button>
+                  ) : null}
+                  <Button variant="ghost" size="sm" onClick={() => setSelectedKind(null)}>
+                    Close Viewer
+                  </Button>
+                </div>
               </div>
 
               {loading ? (
@@ -315,16 +401,30 @@ export function ReportsWorkspace() {
                   {aiMarkdown}
                 </div>
               ) : reportPayload && selectedKind.source === "domain" ? (
-                selectedKind.type === "marriage" ? (
-                  <MarriageReportView payload={reportPayload} />
-                ) : selectedKind.type === "career" ? (
-                  <CareerReportView payload={reportPayload} />
-                ) : (
-                  <DomainReportView
-                    reportType={selectedKind.type}
-                    payload={reportPayload}
-                  />
-                )
+                <>
+                  {selectedKind.type === "marriage" ? (
+                    <MarriageReportView payload={reportPayload} />
+                  ) : selectedKind.type === "career" ? (
+                    <CareerReportView payload={reportPayload} />
+                  ) : (
+                    <DomainReportView
+                      reportType={selectedKind.type}
+                      payload={reportPayload}
+                    />
+                  )}
+                  {(() => {
+                    const savedId = extractSavedRecordId(reportPayload);
+                    const narrativeEnabled = (
+                      NARRATIVE_ENABLED_DOMAIN_TYPES as readonly string[]
+                    ).includes(selectedKind.type);
+                    return savedId && narrativeEnabled ? (
+                      <ReportNarrativePanel
+                        reportType={selectedKind.type}
+                        recordId={savedId}
+                      />
+                    ) : null;
+                  })()}
+                </>
               ) : null}
             </GlassCard>
           ) : null}

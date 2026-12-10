@@ -7,19 +7,28 @@ import type {
   ChartImageInput,
   ChatMessageRequest,
   ChatMessageResponse,
+  ChatResponseStyle,
+  ChatSessionDetailResponse,
+  ChatSessionListResponse,
+  ChatSessionUpdateResponse,
   ChatStreamEvent,
   DivisionalChartCode,
   DivisionalChartInput,
   DivisionalChartResponse,
   DomainReportResponse,
   FullReportPdfInput,
+  KundaliHistoryResponse,
   KundaliInput,
   KundaliResponse,
   MatchingInput,
   MatchingReportResponse,
+  NarrativeLanguage,
+  NarrativeStyleMode,
   OrchestratorReportRequest,
   OrchestratorReportResponse,
   OrchestratorReportType,
+  ReportNarrativeRequest,
+  ReportNarrativeResponse,
   SessionStartRequest,
   SessionStartResponse,
 } from "./types";
@@ -38,6 +47,48 @@ export const chatApi = {
     options?: ClientCallOptions,
   ): AsyncGenerator<ChatStreamEvent, void, void> =>
     apiClient.streamSse(endpoints.chat.stream, payload, options),
+
+  listSessions: (
+    params?: { limit?: number; offset?: number; kundali_id?: string | null; matching_id?: string | null },
+    options?: ClientCallOptions,
+  ) => {
+    const sp = new URLSearchParams();
+    if (params?.limit !== undefined) sp.set("limit", String(params.limit));
+    if (params?.offset !== undefined) sp.set("offset", String(params.offset));
+    if (params?.kundali_id) sp.set("kundali_id", params.kundali_id);
+    if (params?.matching_id) sp.set("matching_id", params.matching_id);
+    const qs = sp.toString();
+    return apiClient.get<ChatSessionListResponse>(
+      `${endpoints.chat.sessions}${qs ? `?${qs}` : ""}`,
+      options,
+    );
+  },
+
+  getSession: (
+    sessionId: string,
+    params?: { limit?: number; offset?: number },
+    options?: ClientCallOptions,
+  ) => {
+    const sp = new URLSearchParams();
+    if (params?.limit !== undefined) sp.set("limit", String(params.limit));
+    if (params?.offset !== undefined) sp.set("offset", String(params.offset));
+    const qs = sp.toString();
+    return apiClient.get<ChatSessionDetailResponse>(
+      `${endpoints.chat.sessionDetail(sessionId)}${qs ? `?${qs}` : ""}`,
+      options,
+    );
+  },
+
+  updateSessionStyle: (
+    sessionId: string,
+    responseStyle: ChatResponseStyle,
+    options?: ClientCallOptions,
+  ) =>
+    apiClient.patch<ChatSessionUpdateResponse>(
+      endpoints.chat.sessionDetail(sessionId),
+      { response_style: responseStyle },
+      options,
+    ),
 };
 
 export const orchestratorReportsApi = {
@@ -62,6 +113,9 @@ export const orchestratorReportsApi = {
 export const astroApi = {
   generateKundali: (payload: KundaliInput, options?: ClientCallOptions) =>
     apiClient.post<KundaliResponse>(endpoints.astro.kundali, payload, options),
+
+  getKundaliHistory: (kundaliId: string, options?: ClientCallOptions) =>
+    apiClient.get<KundaliHistoryResponse>(endpoints.astro.kundaliHistory(kundaliId), options),
 
   generateDivisionalChart: (
     chart: DivisionalChartCode,
@@ -104,4 +158,107 @@ export const astroApi = {
 
   generateFullReportPdf: (payload: FullReportPdfInput, options?: ClientCallOptions) =>
     apiClient.postBlob(endpoints.astro.fullReportPdf, payload, options),
+
+  getSavedDomainReport: (
+    reportType: AstroDomainReportType,
+    recordId: string,
+    options?: ClientCallOptions,
+  ) =>
+    apiClient.get<DomainReportResponse>(
+      endpoints.astro.savedDomainReport(reportType, recordId),
+      options,
+    ),
+
+  getSavedDomainReportPdf: (
+    reportType: AstroDomainReportType,
+    recordId: string,
+    options?: ClientCallOptions,
+  ) =>
+    apiClient.getBlob(
+      endpoints.astro.savedDomainReportPdf(reportType, recordId),
+      options,
+    ),
+
+  getSavedMatchingReport: (matchingId: string, options?: ClientCallOptions) =>
+    apiClient.get<MatchingReportResponse>(
+      endpoints.astro.savedMatching(matchingId),
+      options,
+    ),
+
+  getReportNarrative: (
+    reportType: AstroDomainReportType,
+    recordId: string,
+    params?: { language?: NarrativeLanguage; style_mode?: NarrativeStyleMode },
+    options?: ClientCallOptions,
+  ) => {
+    const sp = new URLSearchParams();
+    if (params?.language) sp.set("language", params.language);
+    if (params?.style_mode) sp.set("style_mode", params.style_mode);
+    const qs = sp.toString();
+    return apiClient.get<ReportNarrativeResponse>(
+      `${endpoints.astro.reportNarrative(reportType, recordId)}${qs ? `?${qs}` : ""}`,
+      options,
+    );
+  },
+
+  generateReportNarrative: (
+    reportType: AstroDomainReportType,
+    recordId: string,
+    payload: ReportNarrativeRequest,
+    options?: ClientCallOptions,
+  ) =>
+    apiClient.post<ReportNarrativeResponse>(
+      endpoints.astro.reportNarrative(reportType, recordId),
+      payload,
+      options,
+    ),
+
+  regenerateReportNarrative: (
+    reportType: AstroDomainReportType,
+    recordId: string,
+    payload: ReportNarrativeRequest,
+    options?: ClientCallOptions,
+  ) =>
+    apiClient.post<ReportNarrativeResponse>(
+      endpoints.astro.regenerateReportNarrative(reportType, recordId),
+      payload,
+      options,
+    ),
+
+  getMatchingNarrative: (
+    matchingId: string,
+    params?: { language?: NarrativeLanguage; style_mode?: NarrativeStyleMode },
+    options?: ClientCallOptions,
+  ) => {
+    const sp = new URLSearchParams();
+    if (params?.language) sp.set("language", params.language);
+    if (params?.style_mode) sp.set("style_mode", params.style_mode);
+    const qs = sp.toString();
+    return apiClient.get<ReportNarrativeResponse>(
+      `${endpoints.astro.matchingNarrative(matchingId)}${qs ? `?${qs}` : ""}`,
+      options,
+    );
+  },
+
+  generateMatchingNarrative: (
+    matchingId: string,
+    payload: ReportNarrativeRequest,
+    options?: ClientCallOptions,
+  ) =>
+    apiClient.post<ReportNarrativeResponse>(
+      endpoints.astro.matchingNarrative(matchingId),
+      payload,
+      options,
+    ),
+
+  regenerateMatchingNarrative: (
+    matchingId: string,
+    payload: ReportNarrativeRequest,
+    options?: ClientCallOptions,
+  ) =>
+    apiClient.post<ReportNarrativeResponse>(
+      endpoints.astro.regenerateMatchingNarrative(matchingId),
+      payload,
+      options,
+    ),
 };

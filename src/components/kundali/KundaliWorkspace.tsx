@@ -20,6 +20,7 @@ import { ArudhaPadasView } from "@/features/kundali/components/ArudhaPadasView";
 import { AshtakavargaGrid } from "@/features/kundali/components/AshtakavargaGrid";
 import { DashaTimeline } from "@/features/kundali/components/DashaTimeline";
 import { ExtendedVedicPanel } from "@/features/kundali/components/ExtendedVedicPanel";
+import { ReportNarrativePanel } from "@/features/reports/components/ReportNarrativePanel";
 import { HouseStrengthChart } from "@/features/kundali/components/HouseStrengthChart";
 import { PlanetStrengthChart } from "@/features/kundali/components/PlanetStrengthChart";
 import { RemediesView } from "@/features/kundali/components/RemediesView";
@@ -1286,6 +1287,10 @@ function MatchingResultView({
             })}
           </div>
         </div>
+      ) : null}
+
+      {match.matchingId ? (
+        <ReportNarrativePanel reportType="matching" recordId={match.matchingId} />
       ) : null}
     </GlassCard>
   );

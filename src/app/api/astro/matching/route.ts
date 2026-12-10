@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { generateMatchingReport } from "@/lib/server/astro-engine-client";
 import { authenticateBffRequest } from "@/lib/server/bff-auth";
 import {
@@ -6,6 +6,8 @@ import {
   parseJsonObject,
   toBffErrorResponse,
 } from "@/lib/server/route-helpers";
+
+export const maxDuration = 30;
 
 const ROUTE_PATH = "/api/astro/matching";
 

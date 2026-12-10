@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { authenticateBffRequest } from "@/lib/server/bff-auth";
 import { sendChatMessage } from "@/lib/server/orchestrator-client";
 import {
@@ -6,6 +6,8 @@ import {
   parseJsonObject,
   toBffErrorResponse,
 } from "@/lib/server/route-helpers";
+
+export const maxDuration = 60;
 
 const ROUTE_PATH = "/api/chat/message";
 

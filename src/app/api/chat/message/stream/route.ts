@@ -1,10 +1,12 @@
-import { authenticateBffRequest } from "@/lib/server/bff-auth";
+﻿import { authenticateBffRequest } from "@/lib/server/bff-auth";
 import { streamChatMessage } from "@/lib/server/orchestrator-client";
 import {
   getCorrelationId,
   parseJsonObject,
   toBffErrorResponse,
 } from "@/lib/server/route-helpers";
+
+export const maxDuration = 60;
 
 const ROUTE_PATH = "/api/chat/message/stream";
 

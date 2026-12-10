@@ -14,12 +14,15 @@ export class UpstreamServiceError extends Error {
   }
 }
 
+export type UpstreamMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
 export interface UpstreamCallOptions {
   service: UpstreamServiceName;
   baseUrl: string;
   path: string;
+  method?: UpstreamMethod;
   idToken: string;
-  body: unknown;
+  body?: unknown;
   timeoutMs: number;
   correlationId: string;
   clientSignal?: AbortSignal;
@@ -45,13 +48,17 @@ function buildSafeUpstreamHeaders(
   idToken: string,
   accept: string,
   correlationId: string,
+  includeJsonContentType = true,
 ): Record<string, string> {
-  return {
+  const headers: Record<string, string> = {
     Authorization: `Bearer ${idToken}`,
-    "Content-Type": "application/json",
     Accept: accept,
     "X-Correlation-Id": correlationId,
   };
+  if (includeJsonContentType) {
+    headers["Content-Type"] = "application/json";
+  }
+  return headers;
 }
 
 async function mapFailedUpstreamResponse(
@@ -60,6 +67,7 @@ async function mapFailedUpstreamResponse(
   path: string,
   durationMs: number,
   correlationId: string,
+  method: UpstreamMethod = "POST",
 ): Promise<UpstreamServiceError> {
   const rawText = await res.text().catch(() => "");
   let parsedDetail = "";
@@ -96,7 +104,7 @@ async function mapFailedUpstreamResponse(
     level: res.status >= 500 ? "error" : "warn",
     scope: "bff_upstream",
     service,
-    method: "POST",
+    method,
     path,
     status: res.status,
     durationMs,
@@ -114,13 +122,14 @@ function mapFetchException(
   durationMs: number,
   correlationId: string,
   clientSignal?: AbortSignal,
+  method: UpstreamMethod = "POST",
 ): UpstreamServiceError {
   if (clientSignal?.aborted) {
     logBffEvent({
       level: "warn",
       scope: "bff_upstream",
       service,
-      method: "POST",
+      method,
       path,
       status: 499,
       durationMs,
@@ -136,7 +145,7 @@ function mapFetchException(
       level: "warn",
       scope: "bff_upstream",
       service,
-      method: "POST",
+      method,
       path,
       status: 504,
       durationMs,
@@ -150,7 +159,7 @@ function mapFetchException(
     level: "error",
     scope: "bff_upstream",
     service,
-    method: "POST",
+    method,
     path,
     status: 502,
     durationMs,
@@ -164,13 +173,15 @@ export async function callUpstreamJson<TRes>(opts: UpstreamCallOptions): Promise
   const startedAt = Date.now();
   const fetchFn = opts.fetchImpl ?? fetch;
   const signal = buildCombinedSignal(opts.timeoutMs, opts.clientSignal);
+  const method: UpstreamMethod = opts.method ?? "POST";
+  const hasBody = method !== "GET" && method !== "DELETE" && opts.body !== undefined;
 
   let res: Response;
   try {
     res = await fetchFn(`${opts.baseUrl}${opts.path}`, {
-      method: "POST",
-      headers: buildSafeUpstreamHeaders(opts.idToken, "application/json", opts.correlationId),
-      body: JSON.stringify(opts.body),
+      method,
+      headers: buildSafeUpstreamHeaders(opts.idToken, "application/json", opts.correlationId, hasBody),
+      ...(hasBody ? { body: JSON.stringify(opts.body) } : {}),
       signal,
       cache: "no-store",
     });
@@ -182,6 +193,7 @@ export async function callUpstreamJson<TRes>(opts: UpstreamCallOptions): Promise
       Date.now() - startedAt,
       opts.correlationId,
       opts.clientSignal,
+      method,
     );
   }
 
@@ -193,6 +205,7 @@ export async function callUpstreamJson<TRes>(opts: UpstreamCallOptions): Promise
       opts.path,
       durationMs,
       opts.correlationId,
+      method,
     );
   }
 
@@ -200,7 +213,7 @@ export async function callUpstreamJson<TRes>(opts: UpstreamCallOptions): Promise
     level: "info",
     scope: "bff_upstream",
     service: opts.service,
-    method: "POST",
+    method,
     path: opts.path,
     status: res.status,
     durationMs,
@@ -280,13 +293,20 @@ export async function proxyUpstreamBinary(
   const startedAt = Date.now();
   const fetchFn = opts.fetchImpl ?? fetch;
   const signal = buildCombinedSignal(opts.timeoutMs, opts.clientSignal);
+  const method: UpstreamMethod = opts.method ?? "POST";
+  const hasBody = method !== "GET" && method !== "DELETE" && opts.body !== undefined;
 
   let res: Response;
   try {
     res = await fetchFn(`${opts.baseUrl}${opts.path}`, {
-      method: "POST",
-      headers: buildSafeUpstreamHeaders(opts.idToken, opts.fallbackContentType, opts.correlationId),
-      body: JSON.stringify(opts.body),
+      method,
+      headers: buildSafeUpstreamHeaders(
+        opts.idToken,
+        opts.fallbackContentType,
+        opts.correlationId,
+        hasBody,
+      ),
+      ...(hasBody ? { body: JSON.stringify(opts.body) } : {}),
       signal,
       cache: "no-store",
     });
@@ -298,6 +318,7 @@ export async function proxyUpstreamBinary(
       Date.now() - startedAt,
       opts.correlationId,
       opts.clientSignal,
+      method,
     );
   }
 
@@ -309,6 +330,7 @@ export async function proxyUpstreamBinary(
       opts.path,
       durationMs,
       opts.correlationId,
+      method,
     );
   }
 
@@ -316,7 +338,7 @@ export async function proxyUpstreamBinary(
     level: "info",
     scope: "bff_upstream",
     service: opts.service,
-    method: "POST",
+    method,
     path: opts.path,
     status: res.status,
     durationMs,

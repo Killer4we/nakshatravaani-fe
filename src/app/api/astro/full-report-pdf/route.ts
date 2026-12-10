@@ -1,10 +1,12 @@
-import { generateFullReportPdf } from "@/lib/server/astro-engine-client";
+﻿import { generateFullReportPdf } from "@/lib/server/astro-engine-client";
 import { authenticateBffRequest } from "@/lib/server/bff-auth";
 import {
   getCorrelationId,
   parseJsonObject,
   toBffErrorResponse,
 } from "@/lib/server/route-helpers";
+
+export const maxDuration = 60;
 
 const ROUTE_PATH = "/api/astro/full-report-pdf";
 

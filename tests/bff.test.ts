@@ -16,6 +16,7 @@ import {
   resolveAdminCredentialConfig,
 } from "../src/lib/firebase/admin";
 import {
+  deleteKundali,
   generateAnalysis,
   generateChartImage,
   generateDivisionalChart,
@@ -23,6 +24,13 @@ import {
   generateFullReportPdf,
   generateKundali,
   generateMatchingReport,
+  getKundaliById,
+  getKundaliHistory,
+  getSavedDomainReport,
+  getSavedDomainReportPdf,
+  getSavedMatchingReport,
+  listKundalis,
+  updateKundali,
 } from "../src/lib/server/astro-engine-client";
 import {
   authenticateBffRequest,
@@ -34,10 +42,19 @@ import {
   getOrchestratorBaseUrl,
 } from "../src/lib/server/env";
 import {
+  generateMatchingNarrative,
   generateOrchestratorReport,
+  generateReportNarrative,
+  getChatSession,
+  getMatchingNarrative,
+  getReportNarrative,
+  listChatSessions,
+  regenerateMatchingNarrative,
+  regenerateReportNarrative,
   sendChatMessage,
   startChatSession,
   streamChatMessage,
+  updateChatSession,
 } from "../src/lib/server/orchestrator-client";
 import {
   assertSameOriginRequest,
@@ -1230,4 +1247,524 @@ test("browser apiClient.postBlob rejects JSON error/unexpected content-type and 
   assert.equal(validBlob.size, 8);
   const textPrefix = await validBlob.text();
   assert.equal(textPrefix.startsWith("%PDF-"), true);
+});
+
+
+test("Astro Engine BFF Kundali CRUD & history methods enforce HTTP methods, reject owner spoofing, and forward Bearer ID token only", async () => {
+  const seenRequests: Array<{ method?: string; url: string; headers: Record<string, string>; body: string | null }> = [];
+  const server = await startMockServer((req, res, bodyText) => {
+    const hdrs: Record<string, string> = {};
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (typeof v === "string") hdrs[k.toLowerCase()] = v;
+    }
+    seenRequests.push({
+      method: req.method,
+      url: req.url ?? "",
+      headers: hdrs,
+      body: bodyText ? bodyText : null,
+    });
+
+    if (req.url === "/api/kundalis/kid-forbidden") {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ detail: "Forbidden: you do not have access to this kundali." }));
+      return;
+    }
+    if (req.url?.startsWith("/api/kundalis?")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ items: [{ kundali_id: "kid-1", name: "Synth" }], total: 1, limit: 10, offset: 0 }));
+      return;
+    }
+    if (req.url === "/api/kundalis/kid-1" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ kundali_id: "kid-1", meta: { _id: "kid-1", name: "Synth" }, planets: {}, houses: {} }));
+      return;
+    }
+    if (req.url === "/api/kundalis/kid-1" && req.method === "PATCH") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ kundali_id: "kid-1", meta: { _id: "kid-1", name: "Updated Synth" }, planets: {}, houses: {}, recomputed: false }));
+      return;
+    }
+    if (req.url === "/api/kundalis/kid-1" && req.method === "DELETE") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ deleted: true, kundali_id: "kid-1", cascade_deleted: { astro_d9s: 1 } }));
+      return;
+    }
+    if (req.url === "/api/kundalis/kid-1/history" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ kundali_id: "kid-1", summary: { kundali_id: "kid-1" }, divisional_charts: [], reports: [], matchings: [] }));
+      return;
+    }
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ detail: "Not found" }));
+  });
+
+  const identity = { uid: "fb-alice", idToken: "id-tok-alice" };
+  try {
+    const listed = await listKundalis(identity, { limit: "10", offset: "0" }, { correlationId: "crud-1", baseUrl: server.url });
+    assert.equal(listed.total, 1);
+
+    const fetched = await getKundaliById(identity, "kid-1", { correlationId: "crud-2", baseUrl: server.url });
+    assert.equal(fetched.kundali_id, "kid-1");
+
+    const updated = await updateKundali(identity, "kid-1", { name: "Updated Synth" }, { correlationId: "crud-3", baseUrl: server.url });
+    assert.equal((updated.meta as Record<string, unknown>).name, "Updated Synth");
+
+    const deleted = await deleteKundali(identity, "kid-1", { correlationId: "crud-4", baseUrl: server.url });
+    assert.equal(deleted.deleted, true);
+
+    const history = await getKundaliHistory(identity, "kid-1", { correlationId: "crud-5", baseUrl: server.url });
+    assert.equal(history.kundali_id, "kid-1");
+
+    await assert.rejects(
+      getKundaliById(identity, "kid-forbidden", { correlationId: "crud-403", baseUrl: server.url }),
+      (err: unknown) => err instanceof UpstreamServiceError && err.status === 403 && err.code === "UPSTREAM_FORBIDDEN",
+    );
+
+    await assert.rejects(
+      updateKundali(identity, "kid-1", { owner_uid: "fb-evil", name: "Hacker" }, { correlationId: "crud-spoof", baseUrl: server.url }),
+      (err: unknown) => err instanceof BffValidationError && err.status === 400,
+    );
+
+    assert.equal(seenRequests[0].method, "GET");
+    assert.equal(seenRequests[0].body, null);
+    assert.equal(seenRequests[2].method, "PATCH");
+    assert.equal(seenRequests[3].method, "DELETE");
+    for (const r of seenRequests) {
+      assert.equal(r.headers.authorization, "Bearer id-tok-alice");
+      assert.equal("x-internal-token" in r.headers, false);
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+
+test("Astro Engine BFF saved domain and matching report GET helpers enforce contracts, propagate 403/404, and strip internal headers", async () => {
+  const seenRequests: Array<{ method?: string; url: string; headers: Record<string, string> }> = [];
+  const server = await startMockServer((req, res) => {
+    const hdrs: Record<string, string> = {};
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (typeof v === "string") hdrs[k.toLowerCase()] = v;
+    }
+    seenRequests.push({ method: req.method, url: req.url ?? "", headers: hdrs });
+
+    if (req.url === "/api/reports/life_overview/rep-lo-1" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ record_id: "rep-lo-1", report_type: "life_overview", overall_score: 74.2 }));
+      return;
+    }
+    if (req.url === "/api/reports/career/rep-forbidden" && req.method === "GET") {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ detail: "Forbidden: you do not have access to this report." }));
+      return;
+    }
+    if (req.url === "/api/matchings/match-1" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ matching_id: "match-1", total_score: 78.5, verdict: "Good Match" }));
+      return;
+    }
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ detail: "Not found" }));
+  });
+
+  const identity = { uid: "fb-alice", idToken: "id-tok-alice" };
+  try {
+    const rep = await getSavedDomainReport(identity, "life-overview", "rep-lo-1", {
+      correlationId: "rep-read-1",
+      baseUrl: server.url,
+    });
+    assert.equal(rep.record_id, "rep-lo-1");
+    assert.equal(rep.overall_score, 74.2);
+
+    const match = await getSavedMatchingReport(identity, "match-1", {
+      correlationId: "match-read-1",
+      baseUrl: server.url,
+    });
+    assert.equal(match.matching_id, "match-1");
+    assert.equal(match.total_score, 78.5);
+
+    await assert.rejects(
+      getSavedDomainReport(identity, "career", "rep-forbidden", {
+        correlationId: "rep-read-403",
+        baseUrl: server.url,
+      }),
+      (err: unknown) => err instanceof UpstreamServiceError && err.status === 403 && err.code === "UPSTREAM_FORBIDDEN",
+    );
+
+    await assert.rejects(
+      getSavedDomainReport(identity, "soulmate", "rep-1", {
+        correlationId: "rep-read-unsupported",
+        baseUrl: server.url,
+      }),
+      (err: unknown) => err instanceof BffValidationError && err.status === 404 && err.code === "REPORT_TYPE_NOT_FOUND",
+    );
+
+    await assert.rejects(
+      getSavedMatchingReport(identity, "bad/id", {
+        correlationId: "match-read-bad-id",
+        baseUrl: server.url,
+      }),
+      (err: unknown) => err instanceof BffValidationError && err.status === 400,
+    );
+
+    assert.equal(seenRequests.length, 3);
+    for (const r of seenRequests) {
+      assert.equal(r.method, "GET");
+      assert.equal(r.headers.authorization, "Bearer id-tok-alice");
+      assert.equal("x-internal-token" in r.headers, false);
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+
+test("Phase 2A Saved Report PDF & Phase 2B Narrative BFF helpers enforce GET/POST contracts, spoof checks, and error sanitization", async () => {
+  const seenRequests: Array<{ method?: string; url: string; headers: Record<string, string>; body: string | null }> = [];
+  const sampleNarrative = {
+    narrative_id: "narr-1",
+    report_id: "rep-career-1",
+    report_type: "career",
+    source_report_version: "1.0",
+    source_report_hash: "abc123",
+    engine_version: "1.0",
+    prompt_version: "narrative_v1.0",
+    model_id: "gemini-2.5-flash",
+    language: "en",
+    style_mode: "plain_english",
+    safety_policy_version: "safety_v1.0",
+    schema_version: "1.0",
+    cache_key: "ck-1",
+    cache_hit: false,
+    regenerated: false,
+    regeneration_seq: 1,
+    generation_status: "completed",
+    narrative: {
+      headline: "Career Interpretation",
+      deterministic_facts: ["Score is 68.5/100"],
+      astrological_interpretation: ["Steady growth indicated."],
+      practical_guidance: ["Build portfolio steadily."],
+      uncertainty_and_limitations: ["Probabilistic tendency only."],
+      summary: "Grounded career interpretation without certainty claims.",
+    },
+    token_usage: { prompt_tokens: 100, completion_tokens: 80, total_tokens: 180 },
+    generation_duration_ms: 42.1,
+    created_at: "2026-12-10T18:00:00Z",
+    updated_at: "2026-12-10T18:00:00Z",
+  };
+
+  const server = await startMockServer((req, res, bodyText) => {
+    const hdrs: Record<string, string> = {};
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (typeof v === "string") hdrs[k.toLowerCase()] = v;
+    }
+    seenRequests.push({ method: req.method, url: req.url ?? "", headers: hdrs, body: bodyText || null });
+
+    if (req.url === "/api/reports/career/rep-career-1/pdf" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "application/pdf", "Content-Disposition": 'attachment; filename="report_career.pdf"' });
+      res.end(Buffer.from("%PDF-1.4\n%ok"));
+      return;
+    }
+    if (req.url === "/api/reports/life_overview/rep-lo-1/narrative?language=hi&style_mode=with_astrology" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ...sampleNarrative, report_id: "rep-lo-1", report_type: "life_overview", language: "hi", style_mode: "with_astrology", cache_hit: true }));
+      return;
+    }
+    if (req.url === "/api/reports/career/rep-career-1/narrative" && req.method === "POST") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(sampleNarrative));
+      return;
+    }
+    if (req.url === "/api/reports/career/rep-career-1/narrative/regenerate" && req.method === "POST") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ...sampleNarrative, regenerated: true, regeneration_seq: 2 }));
+      return;
+    }
+    if (req.url === "/api/reports/career/rep-503/narrative" && req.method === "POST") {
+      res.writeHead(503, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ detail: "Narrative provider unavailable", error_category: "provider_unreachable", retryable: true }));
+      return;
+    }
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ detail: "Not found" }));
+  });
+
+  const identity = { uid: "fb-alice", idToken: "id-tok-alice" };
+  try {
+    const pdfRes = await getSavedDomainReportPdf(identity, "career", "rep-career-1", { correlationId: "p2-pdf", baseUrl: server.url });
+    assert.equal(pdfRes.status, 200);
+    const pdfText = await pdfRes.text();
+    assert.equal(pdfText.startsWith("%PDF-"), true);
+
+    const cachedGet = await getReportNarrative(identity, "life-overview", "rep-lo-1", { language: "hi", style_mode: "with_astrology" }, { correlationId: "p2-get", baseUrl: server.url });
+    assert.equal(cachedGet.cache_hit, true);
+    assert.equal(cachedGet.language, "hi");
+
+    const generated = await generateReportNarrative(identity, "career", "rep-career-1", { language: "en", style_mode: "plain_english" }, { correlationId: "p2-post", baseUrl: server.url });
+    assert.equal(generated.regeneration_seq, 1);
+
+    const regenerated = await regenerateReportNarrative(identity, "career", "rep-career-1", { language: "en", style_mode: "plain_english" }, { correlationId: "p2-regen", baseUrl: server.url });
+    assert.equal(regenerated.regenerated, true);
+    assert.equal(regenerated.regeneration_seq, 2);
+
+    await assert.rejects(
+      generateReportNarrative(identity, "career", "rep-503", {}, { correlationId: "p2-503", baseUrl: server.url }),
+      (err: unknown) => err instanceof UpstreamServiceError && err.status === 503,
+    );
+
+    await assert.rejects(
+      generateReportNarrative(identity, "career", "rep-1", { owner_uid: "fb-evil" }, { correlationId: "p2-spoof", baseUrl: server.url }),
+      (err: unknown) => err instanceof BffValidationError && err.status === 400,
+    );
+
+    await assert.rejects(
+      generateReportNarrative(identity, "unknown_domain", "rep-1", {}, { correlationId: "p2-badtype", baseUrl: server.url }),
+      (err: unknown) => err instanceof BffValidationError && err.status === 404,
+    );
+
+    const healthNarrative = await generateReportNarrative(
+      identity,
+      "health",
+      "rep-health-1",
+      { language: "en", style_mode: "plain_english" },
+      { correlationId: "p3-health", baseUrl: server.url },
+    ).catch((err) => err);
+    assert.equal(healthNarrative instanceof UpstreamServiceError && healthNarrative.status === 404, true);
+
+    assert.equal(seenRequests[0].method, "GET");
+    assert.equal(seenRequests[0].body, null);
+    for (const r of seenRequests) {
+      assert.equal(r.headers.authorization, "Bearer id-tok-alice");
+      assert.equal("x-internal-token" in r.headers, false);
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test("Phase 3 BFF client supports all 9 narratives, matching narratives, and chat history/styles cleanly", async () => {
+  const seenRequests: Array<{ method?: string; url: string; headers: Record<string, string>; body: string | null }> = [];
+  const sampleNarrative = {
+    narrative_id: "narr-match-1",
+    report_id: "match-1",
+    report_type: "matching",
+    matching_id: "match-1",
+    kundali_id_1: "k1",
+    kundali_id_2: "k2",
+    source_report_version: "1.0",
+    source_report_hash: "h-match",
+    engine_version: "2.0.0",
+    prompt_version: "narrative_v1.0",
+    model_id: "gemini-2.5-flash",
+    language: "en",
+    style_mode: "with_astrology",
+    safety_policy_version: "safety_v1.0",
+    schema_version: "1.0",
+    cache_key: "ck-match",
+    cache_hit: false,
+    regenerated: false,
+    regeneration_seq: 1,
+    generation_status: "completed",
+    narrative: {
+      headline: "Couple Compatibility Overview",
+      deterministic_facts: ["Score 74/100"],
+      astrological_interpretation: ["Strong emotional alignment"],
+      practical_guidance: ["Discuss goals openly"],
+      uncertainty_and_limitations: ["Symbolic tendencies only"],
+      summary: "Summary.",
+    },
+    token_usage: { prompt_tokens: 100, completion_tokens: 70, total_tokens: 170 },
+    generation_duration_ms: 42.0,
+    created_at: "2026-12-10T00:00:00Z",
+    updated_at: "2026-12-10T00:00:00Z",
+  };
+
+  const server = await startMockServer((req, res, bodyText) => {
+    const hdrs: Record<string, string> = {};
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (typeof v === "string") hdrs[k.toLowerCase()] = v;
+    }
+    seenRequests.push({ method: req.method, url: req.url ?? "", headers: hdrs, body: bodyText || null });
+
+    if (req.url === "/api/v1/chat/sessions?limit=20&offset=0" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          status: "success",
+          total: 1,
+          limit: 20,
+          offset: 0,
+          sessions: [
+            {
+              session_id: "sess-p3",
+              kundali_id: "k1",
+              response_style: "plain_english",
+              title: "Career timing",
+              last_message_preview: "Steady momentum",
+              turn_count: 1,
+            },
+          ],
+        }),
+      );
+      return;
+    }
+    if (req.url === "/api/v1/chat/sessions/sess-p3?limit=50&offset=0" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          status: "success",
+          session: {
+            session_id: "sess-p3",
+            response_style: "plain_english",
+            title: "Career timing",
+            last_message_preview: "Steady momentum",
+            turn_count: 1,
+          },
+          messages: [{ seq: 1, role: "user", content: "Career timing?", response_style: "plain_english" }],
+          total_messages: 1,
+          limit: 50,
+          offset: 0,
+        }),
+      );
+      return;
+    }
+    if (req.url === "/api/v1/chat/sessions/sess-p3" && req.method === "PATCH") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          status: "success",
+          session: { session_id: "sess-p3", response_style: "with_astrology", title: "Career timing", last_message_preview: "", turn_count: 1 },
+        }),
+      );
+      return;
+    }
+    if (req.url === "/api/matchings/match-1/narrative" && req.method === "POST") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(sampleNarrative));
+      return;
+    }
+    if (req.url === "/api/matchings/match-1/narrative?language=en&style_mode=with_astrology" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ...sampleNarrative, cache_hit: true }));
+      return;
+    }
+    if (req.url === "/api/matchings/match-1/narrative/regenerate" && req.method === "POST") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ...sampleNarrative, regenerated: true, regeneration_seq: 2 }));
+      return;
+    }
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ detail: "Not found" }));
+  });
+
+  const identity = { uid: "fb-alice", idToken: "id-tok-alice" };
+  try {
+    const listed = await listChatSessions(identity, {}, { correlationId: "p3-list", baseUrl: server.url });
+    assert.equal(listed.total, 1);
+
+    const detail = await getChatSession(identity, "sess-p3", {}, { correlationId: "p3-detail", baseUrl: server.url });
+    assert.equal(detail.session.response_style, "plain_english");
+    assert.equal(detail.messages.length, 1);
+
+    const updated = await updateChatSession(
+      identity,
+      "sess-p3",
+      { response_style: "with_astrology" },
+      { correlationId: "p3-patch", baseUrl: server.url },
+    );
+    assert.equal(updated.session.response_style, "with_astrology");
+
+    const mGen = await generateMatchingNarrative(
+      identity,
+      "match-1",
+      { language: "en", style_mode: "with_astrology" },
+      { correlationId: "p3-mgen", baseUrl: server.url },
+    );
+    assert.equal(mGen.report_type, "matching");
+
+    const mGet = await getMatchingNarrative(
+      identity,
+      "match-1",
+      { language: "en", style_mode: "with_astrology" },
+      { correlationId: "p3-mget", baseUrl: server.url },
+    );
+    assert.equal(mGet.cache_hit, true);
+
+    const mRegen = await regenerateMatchingNarrative(
+      identity,
+      "match-1",
+      { language: "en", style_mode: "with_astrology" },
+      { correlationId: "p3-mregen", baseUrl: server.url },
+    );
+    assert.equal(mRegen.regeneration_seq, 2);
+
+    await assert.rejects(
+      listChatSessions(identity, { owner_uid: "spoof" }, { correlationId: "p3-spoof1", baseUrl: server.url }),
+      (err: unknown) => err instanceof BffValidationError && err.status === 400,
+    );
+    await assert.rejects(
+      generateMatchingNarrative(identity, "match-1", { owner_uid: "spoof" }, { correlationId: "p3-spoof2", baseUrl: server.url }),
+      (err: unknown) => err instanceof BffValidationError && err.status === 400,
+    );
+
+    for (const r of seenRequests) {
+      assert.equal(r.headers.authorization, "Bearer id-tok-alice");
+      assert.equal("x-internal-token" in r.headers, false);
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test("All 23 BFF route handlers forbid runtime override under cacheComponents and declare workload-bounded maxDuration", () => {
+  const nextConfigSrc = fs.readFileSync(path.join(process.cwd(), "next.config.ts"), "utf8");
+  assert.match(nextConfigSrc, /cacheComponents:\s*true/);
+
+  const apiRoot = path.join(process.cwd(), "src", "app", "api");
+  const routeFiles: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name === "route.ts") routeFiles.push(full);
+    }
+  };
+  walk(apiRoot);
+  assert.equal(routeFiles.length, 23);
+
+  const expectedDurations: Record<string, number> = {
+    "astro/analysis/[kind]/route.ts": 30,
+    "astro/chart-image/route.ts": 30,
+    "astro/divisional/[chart]/route.ts": 30,
+    "astro/full-report-pdf/route.ts": 60,
+    "astro/kundali/[kundaliId]/history/route.ts": 15,
+    "astro/kundali/[kundaliId]/route.ts": 15,
+    "astro/kundali/route.ts": 30,
+    "astro/matching/[matchingId]/narrative/regenerate/route.ts": 60,
+    "astro/matching/[matchingId]/narrative/route.ts": 60,
+    "astro/matching/[matchingId]/route.ts": 15,
+    "astro/matching/route.ts": 30,
+    "astro/reports/[reportType]/[recordId]/narrative/regenerate/route.ts": 60,
+    "astro/reports/[reportType]/[recordId]/narrative/route.ts": 60,
+    "astro/reports/[reportType]/[recordId]/pdf/route.ts": 60,
+    "astro/reports/[reportType]/[recordId]/route.ts": 15,
+    "astro/reports/[reportType]/route.ts": 30,
+    "auth/session/route.ts": 15,
+    "chat/message/route.ts": 60,
+    "chat/message/stream/route.ts": 60,
+    "chat/session/start/route.ts": 30,
+    "chat/sessions/[sessionId]/route.ts": 15,
+    "chat/sessions/route.ts": 15,
+    "reports/[reportType]/route.ts": 60,
+  };
+
+  for (const rf of routeFiles) {
+    const rel = path.relative(apiRoot, rf).replaceAll("\\", "/");
+    const src = fs.readFileSync(rf, "utf8");
+    assert.doesNotMatch(src, /export\s+const\s+runtime\b/, `Forbidden runtime export under cacheComponents in ${rel}`);
+    const match = src.match(/export\s+const\s+maxDuration\s*=\s*(\d+);/);
+    assert.ok(match, `Missing maxDuration in ${rel}`);
+    const dur = Number.parseInt(match[1], 10);
+    assert.equal(dur, expectedDurations[rel], `Unexpected maxDuration=${dur} in ${rel}`);
+  }
 });

@@ -4,7 +4,9 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   HeartHandshake,
+  History,
   MapPin,
+  MessageSquare,
   RefreshCw,
   Send,
   Sparkles,
@@ -22,6 +24,7 @@ import {
 } from "@/features/chat/curated-locations";
 import { ApiError } from "@/lib/api/client";
 import { chatApi } from "@/lib/api/services";
+import type { ChatResponseStyle, ChatSessionSummary } from "@/lib/api/types";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { GlassCard } from "@/components/ui/Card";
 import { Badge, EmptyState, ErrorBanner, LoadingState } from "@/components/ui/States";
@@ -72,6 +75,7 @@ export function ChatWorkspace() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawMatchingParam = searchParams.get("matching_id");
+  const urlSessionParam = searchParams.get("session_id")?.trim() || null;
   const hasUrlMatchingParam = rawMatchingParam !== null && rawMatchingParam.trim().length > 0;
   const validUrlMatchingId = isValidMatchingId(rawMatchingParam) ? rawMatchingParam.trim() : null;
   const malformedUrlMatchingId = hasUrlMatchingParam && validUrlMatchingId === null;
@@ -81,9 +85,17 @@ export function ChatWorkspace() {
 
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessionMode, setSessionMode] = useState<"ordinary" | "matching">("ordinary");
+  const [responseStyle, setResponseStyle] = useState<ChatResponseStyle>("plain_english");
+  const [updatingStyle, setUpdatingStyle] = useState(false);
   const [startingSession, setStartingSession] = useState(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [missingKundali, setMissingKundali] = useState(false);
+
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [sessionsList, setSessionsList] = useState<ChatSessionSummary[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [resumingSession, setResumingSession] = useState(false);
 
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [draft, setDraft] = useState("");
@@ -110,9 +122,102 @@ export function ChatWorkspace() {
     };
   }, []);
 
+  async function loadSessionHistory(): Promise<ChatSessionSummary[]> {
+    if (!user) return [];
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const res = await chatApi.listSessions({ limit: 25, offset: 0 });
+      setSessionsList(res.sessions);
+      return res.sessions;
+    } catch (err) {
+      setHistoryError(
+        err instanceof ApiError ? err.message : "Could not load past chat sessions right now.",
+      );
+      return [];
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  async function resumeSession(targetSessionId: string): Promise<boolean> {
+    abortRef.current?.abort();
+    setResumingSession(true);
+    setSessionError(null);
+    setStreamError(null);
+    setMissingKundali(false);
+    try {
+      const detail = await chatApi.getSession(targetSessionId, { limit: 100, offset: 0 });
+      const sess = detail.session;
+      setSessionId(sess.session_id);
+      setSessionMode(sess.matching_id ? "matching" : "ordinary");
+      setResponseStyle(sess.response_style ?? "plain_english");
+      const hydratedTurns: ChatTurn[] = detail.messages.map((m) => ({
+        id: `hist-${sess.session_id}-${m.seq}`,
+        role: m.role === "user" ? "user" : "oracle",
+        text: m.content,
+        timestamp: m.created_at
+          ? new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+          : nowTimeLabel(),
+      }));
+      setTurns(
+        hydratedTurns.length > 0
+          ? hydratedTurns
+          : [
+              {
+                id: `oracle-welcome-${sess.session_id}`,
+                role: "oracle",
+                text: "Session restored cleanly. Continue asking whenever you are ready.",
+                timestamp: nowTimeLabel(),
+              },
+            ],
+      );
+      setHistoryOpen(false);
+      const nextUrl = sess.matching_id
+        ? `/chat?matching_id=${encodeURIComponent(sess.matching_id)}&session_id=${encodeURIComponent(sess.session_id)}`
+        : `/chat?session_id=${encodeURIComponent(sess.session_id)}`;
+      router.replace(nextUrl);
+      return true;
+    } catch (err) {
+      setSessionError(
+        err instanceof ApiError ? err.message : "Could not resume selected chat session.",
+      );
+      return false;
+    } finally {
+      setResumingSession(false);
+    }
+  }
+
+  async function handleStyleChange(nextStyle: ChatResponseStyle) {
+    if (nextStyle === responseStyle || streaming || updatingStyle) return;
+    if (!sessionId) {
+      setResponseStyle(nextStyle);
+      return;
+    }
+    setUpdatingStyle(true);
+    setStreamError(null);
+    try {
+      const res = await chatApi.updateSessionStyle(sessionId, nextStyle);
+      const saved = res.session.response_style ?? nextStyle;
+      setResponseStyle(saved);
+      setSessionsList((prev) =>
+        prev.map((item) =>
+          item.session_id === sessionId ? { ...item, response_style: saved } : item,
+        ),
+      );
+    } catch (err) {
+      setStreamError(
+        err instanceof ApiError ? err.message : "Unable to update conversation style right now.",
+      );
+    } finally {
+      setUpdatingStyle(false);
+    }
+  }
+
   async function initSession(
     kundaliId?: string | null,
     matchingId?: string | null,
+    styleOverride?: ChatResponseStyle,
   ): Promise<string | null> {
     abortRef.current?.abort();
 
@@ -126,6 +231,7 @@ export function ChatWorkspace() {
     }
 
     const effectiveMatchingId = matchingId === null ? null : (matchingId ?? validUrlMatchingId);
+    const chosenStyle = styleOverride ?? responseStyle;
     setStartingSession(true);
     setSessionError(null);
     setMissingKundali(false);
@@ -137,9 +243,12 @@ export function ChatWorkspace() {
         session_id: newSessionId,
         kundali_id: kundaliId ?? undefined,
         matching_id: effectiveMatchingId ?? undefined,
+        response_style: chosenStyle,
       });
       const activeMode = effectiveMatchingId ? "matching" : "ordinary";
+      const persistedStyle = (res.session.response_style as ChatResponseStyle | undefined) ?? chosenStyle;
       setSessionMode(activeMode);
+      setResponseStyle(persistedStyle);
       setSessionId(res.session.session_id);
       setTurns([
         {
@@ -153,6 +262,11 @@ export function ChatWorkspace() {
           timestamp: nowTimeLabel(),
         },
       ]);
+      const nextUrl = effectiveMatchingId
+        ? `/chat?matching_id=${encodeURIComponent(effectiveMatchingId)}&session_id=${encodeURIComponent(res.session.session_id)}`
+        : `/chat?session_id=${encodeURIComponent(res.session.session_id)}`;
+      router.replace(nextUrl);
+      void loadSessionHistory();
       return res.session.session_id;
     } catch (err) {
       setSessionId(null);
@@ -184,9 +298,15 @@ export function ChatWorkspace() {
   useEffect(() => {
     if (!user || !kundaliHydrated) return;
     let cancelled = false;
-    void Promise.resolve().then(() => {
+    void Promise.resolve().then(async () => {
+      if (cancelled) return;
+      void loadSessionHistory();
+      if (urlSessionParam) {
+        const resumed = await resumeSession(urlSessionParam);
+        if (resumed || cancelled) return;
+      }
       if (!cancelled) {
-        void initSession(activeKundali?.id ?? null, validUrlMatchingId);
+        await initSession(activeKundali?.id ?? null, validUrlMatchingId, "plain_english");
       }
     });
     return () => {
@@ -256,7 +376,7 @@ export function ChatWorkspace() {
         if (parsed.done) break;
       }
 
-      setTurns((prev) =>
+        setTurns((prev) =>
         prev.map((t) =>
           t.id === oracleTurnId
             ? {
@@ -267,6 +387,7 @@ export function ChatWorkspace() {
             : t,
         ),
       );
+      void loadSessionHistory();
     } catch (err) {
       if (controller.signal.aborted) {
         setTurns((prev) =>
@@ -316,6 +437,48 @@ export function ChatWorkspace() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {/* Chat Response Style Selector (Plain English default vs With Astrology) */}
+          <div
+            role="group"
+            aria-label="Response presentation style"
+            className="inline-flex items-center rounded-full border border-border-subtle bg-surface p-0.5 text-[11px]"
+          >
+            {(
+              [
+                { value: "plain_english", label: "Plain English" },
+                { value: "with_astrology", label: "With Astrology" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                disabled={streaming || updatingStyle || startingSession}
+                onClick={() => void handleStyleChange(opt.value)}
+                className={cn(
+                  "rounded-full px-3 py-1 font-medium transition-colors disabled:opacity-50",
+                  responseStyle === opt.value
+                    ? "bg-gold text-on-gold"
+                    : "text-foreground-variant hover:text-foreground",
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              const next = !historyOpen;
+              setHistoryOpen(next);
+              if (next) void loadSessionHistory();
+            }}
+          >
+            <History size={13} /> History{sessionsList.length > 0 ? ` (${sessionsList.length})` : ""}
+          </Button>
+
           {kundalis.length > 0 && activeKundali ? (
             <select
               id="chat-kundali-select"
@@ -345,6 +508,82 @@ export function ChatWorkspace() {
           </Button>
         </div>
       </div>
+
+      {/* Persistent Backend Session History Drawer */}
+      {historyOpen ? (
+        <div
+          role="region"
+          aria-label="Saved Chat History"
+          className="mb-5 rounded-3xl border border-border-starlight bg-surface/90 p-4 sm:p-5"
+        >
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <MessageSquare size={15} className="text-gold" />
+              <h3 className="font-serif text-base text-foreground">Past Consultations</h3>
+            </div>
+            <button
+              type="button"
+              aria-label="Close session history"
+              onClick={() => setHistoryOpen(false)}
+              className="rounded-full p-1 text-muted hover:text-foreground"
+            >
+              <X size={15} />
+            </button>
+          </div>
+
+          {historyLoading ? (
+            <LoadingState label="Loading saved sessions..." />
+          ) : historyError ? (
+            <div className="space-y-2">
+              <ErrorBanner message={historyError} />
+              <Button variant="ghost" size="sm" onClick={() => void loadSessionHistory()}>
+                Retry History
+              </Button>
+            </div>
+          ) : sessionsList.length === 0 ? (
+            <p className="text-xs text-muted">
+              No saved conversations yet. Send your first message below to save history automatically.
+            </p>
+          ) : (
+            <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+              {sessionsList.map((item) => {
+                const active = item.session_id === sessionId;
+                return (
+                  <button
+                    key={item.session_id}
+                    type="button"
+                    disabled={resumingSession || streaming}
+                    onClick={() => void resumeSession(item.session_id)}
+                    className={cn(
+                      "w-full rounded-2xl border px-3.5 py-2.5 text-left transition-colors",
+                      active
+                        ? "border-gold/50 bg-gold/10"
+                        : "border-border-subtle bg-surface-elevated/50 hover:border-gold/30 hover:bg-surface-elevated",
+                    )}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="truncate text-xs font-semibold text-foreground">
+                        {item.title}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Badge tone={item.response_style === "with_astrology" ? "periwinkle" : "neutral"}>
+                          {item.response_style === "with_astrology" ? "With Astrology" : "Plain English"}
+                        </Badge>
+                        {item.matching_id ? <Badge tone="gold">Match</Badge> : null}
+                      </div>
+                    </div>
+                    {item.last_message_preview ? (
+                      <p className="mt-1 truncate text-[11px] text-muted">
+                        {item.last_message_preview}
+                      </p>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : null}
 
       {/* Compatibility Match Context Banner (Phase 6) */}
       {(validUrlMatchingId || malformedUrlMatchingId) ? (
