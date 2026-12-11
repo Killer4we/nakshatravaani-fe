@@ -38,7 +38,20 @@ async function setServerSession(user: User) {
     body: JSON.stringify({ idToken }),
   });
   if (!res.ok) {
-    throw new Error("Failed to start session");
+    const raw = await res.text().catch(() => "");
+    let detail = "";
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as { error?: unknown; message?: unknown };
+        detail =
+          (typeof parsed.error === "string" && parsed.error) ||
+          (typeof parsed.message === "string" && parsed.message) ||
+          "";
+      } catch {
+        detail = raw.slice(0, 300);
+      }
+    }
+    throw new Error(detail ? `Failed to start session: ${detail}` : "Failed to start session");
   }
 }
 
