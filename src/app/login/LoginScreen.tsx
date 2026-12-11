@@ -1,4 +1,5 @@
 import { Sparkles } from "lucide-react";
+import { Suspense } from "react";
 import { GoogleSignInButton } from "@/components/auth/GoogleSignInButton";
 
 export function LoginScreen() {
@@ -23,7 +24,19 @@ export function LoginScreen() {
             Sign in with your Google account to access your saved Kundalis, D1–D60 charts,
             celestial reports, and live AI Astrologer.
           </p>
-          <GoogleSignInButton />
+          <Suspense
+            fallback={
+              <button
+                type="button"
+                disabled
+                className="flex w-full items-center justify-center gap-3 rounded-full bg-foreground px-6 py-3 text-sm font-semibold text-background opacity-70"
+              >
+                Continue with Google
+              </button>
+            }
+          >
+            <GoogleSignInButton />
+          </Suspense>
         </div>
       </div>
     </main>

@@ -12,9 +12,7 @@ export default function LoginPage({
       <Suspense fallback={null}>
         <RedirectIfAuthed searchParams={searchParams} />
       </Suspense>
-      <Suspense fallback={null}>
-        <LoginScreen />
-      </Suspense>
+      <LoginScreen />
     </>
   );
 }
